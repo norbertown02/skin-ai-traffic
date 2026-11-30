@@ -1,0 +1,16 @@
+{
+  "name": "skin-beauty-intelligence",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.89.0",
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "vite": "7.1.3"
+  }
+}
