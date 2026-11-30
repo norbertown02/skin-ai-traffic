@@ -24,7 +24,7 @@ function loginError(error, mode) {
 
 export default function Login({ onSuccess }) {
   const [email, setEmail] = useState('')
-  const [mode, setMode] = useState('link')
+  const [mode, setMode] = useState('password')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -57,7 +57,7 @@ export default function Login({ onSuccess }) {
       <form className="login-card" onSubmit={submit}>
         <span className="eyebrow">SKIN BEAUTY · ACESSO</span>
         <h2>Bem-vindo.</h2>
-        <p>Entre com seu e-mail autorizado para acessar o relatório.</p>
+        <p>{mode === 'password' ? 'Entre com seu e-mail autorizado e sua senha.' : 'Solicite um link de acesso para seu e-mail autorizado.'}</p>
         <label>E-mail<input type="email" required value={email} onChange={e=>setEmail(e.target.value)} autoComplete="email" /></label>
         {mode === 'password' && <label>Senha<input type="password" required value={password} onChange={e=>setPassword(e.target.value)} autoComplete="current-password" /></label>}
         <button className="btn primary login-submit" disabled={loading}>{loading ? 'Aguarde…' : mode === 'password' ? 'Entrar' : 'Receber link de acesso'}</button>
