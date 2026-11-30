@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import RecoveryPage from './pages/RecoveryPage.jsx'
-import Login from './components/Login.jsx'
+import Login, { PasswordSetup } from './components/Login.jsx'
 import Shell from './components/Shell.jsx'
 import ApprovalsPage from './pages/ApprovalsPage.jsx'
 import ExecutiveClean from './pages/ExecutiveClean.jsx'
@@ -14,7 +14,7 @@ import AudienceDeep from './pages/AudienceDeep.jsx'
 import PlacementDeep from './pages/PlacementDeep.jsx'
 import EntityDeep from './pages/EntityDeep.jsx'
 import WasteDeep from './pages/WasteDeep.jsx'
-import { clearSession, loadCoreData, subscribeSession, workspaceRequest } from './api.js'
+import { clearSession, loadCoreData, subscribeSession, workspaceRequest, recoveryFromUrl } from './api.js'
 import { Cockpit, FunnelLab, CompareMedia } from './pages/ProfessionalSuite.jsx'
 import ChangeHistory from './pages/ChangeHistory.jsx'
 import CommerceIntelligence from './pages/CommerceIntelligence.jsx'
@@ -28,6 +28,7 @@ const hashTab = () => {
 
 export default function App() {
   const [session, setSession] = useState(undefined)
+  const [recovering,setRecovering] = useState(recoveryFromUrl)
   const [tab, setTab] = useState(hashTab)
   const [data, setData] = useState(null)
   const [workspace, setWorkspace] = useState({settings:{},products:[],items:[],tags:[]})
@@ -108,7 +109,9 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  useEffect(() => subscribeSession((userSession) => {
+  useEffect(() => subscribeSession((userSession,event) => {
+    if(event==='PASSWORD_RECOVERY') setRecovering(true)
+    if(event==='SIGNED_OUT') setRecovering(false)
     setSession(userSession)
     if (!userSession) {
       request.current?.abort()
@@ -146,6 +149,8 @@ export default function App() {
 
   if (session === undefined) return <div className="app-loading"><p>Verificando acesso…</p></div>
   if (!session) return <Login onSuccess={() => setError('')} />
+
+  if(recovering) return <PasswordSetup onDone={()=>{setRecovering(false);navigate('recovery')}} onCancel={()=>{setRecovering(false);expireSession('')}} />
 
   if (tab === 'executive') {
     return <div className="executive-standalone">{periodControl}
