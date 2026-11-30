@@ -27,12 +27,22 @@ Deno.serve(async req=>{
   if(!day(start)||!day(end)||start>end||Date.parse(end)-Date.parse(start)>90*86400000)return reply({error:'Selecione um intervalo de até 91 dias'},400)
   const from=new Date(start+'T00:00:00-03:00').toISOString()
   const to=new Date(Date.parse(end+'T00:00:00-03:00')+86400000).toISOString()
-  const client_id=Deno.env.get('SHOPIFY_CLIENT_ID'),client_secret=Deno.env.get('SHOPIFY_CLIENT_SECRET')
+  const client_id=Deno.env.get('SHOPIFY_CLIENT_ID')?.trim(),client_secret=Deno.env.get('SHOPIFY_CLIENT_SECRET')?.trim()
   if(!client_id||!client_secret)return reply({error:'Credenciais Shopify não configuradas no servidor'},503)
   const tokenResponse=await fetch('https://'+SHOP+'/admin/oauth/access_token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id,client_secret,grant_type:'client_credentials'}),signal:AbortSignal.timeout(12000)})
   if(!tokenResponse.ok)return reply({error:'Falha na autenticação Shopify ('+tokenResponse.status+')'},502)
   const token=await tokenResponse.json()
-  if(!token.access_token||!String(token.scope||'').split(',').map((s:string)=>s.trim()).includes('read_orders'))return reply({error:'Permissão read_orders necessária'},503)
+  if(!token.access_token)return reply({error:'A Shopify não retornou token de acesso'},502)
+  const scopeResponse=await fetch('https://'+SHOP+'/admin/api/2026-10/graphql.json',{
+   method:'POST',headers:{'Content-Type':'application/json','X-Shopify-Access-Token':token.access_token},
+   body:JSON.stringify({query:'query { currentAppInstallation { accessScopes { handle } } }'}),
+   signal:AbortSignal.timeout(12000)
+  })
+  const scopePayload=await scopeResponse.json().catch(()=>null)
+  const granted=scopePayload?.data?.currentAppInstallation?.accessScopes
+  if(!scopeResponse.ok||scopePayload?.errors?.length||!Array.isArray(granted))return reply({error:'Não foi possível validar as permissões efetivas da Shopify'},502)
+  const scopes=new Set(granted.map((s:{handle:string})=>s.handle))
+  if(!scopes.has('read_orders')&&!scopes.has('write_orders'))return reply({error:'A instalação Shopify não possui a permissão read_orders'},503)
   let after=null,complete=false
   const rows=[]
   for(let i=0;i<10;i++){
