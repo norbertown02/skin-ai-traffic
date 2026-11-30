@@ -9,6 +9,7 @@ const primary = [
   ['audiences','Públicos','04'],
   ['funnel','Funil e Loja','05'],
   ['commerce','Produtos e recorrência','CM'],
+  ['recovery','Recuperação de vendas','RV'],
   ['economics','Rentabilidade','06'],
   ['experiments','Testes e decisões','07'],
   ['integrations','Qualidade dos dados','08'],
