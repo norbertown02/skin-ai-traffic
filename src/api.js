@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js'
 
 const projectUrl = import.meta.env.VITE_SUPABASE_URL
 const publishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
+export const recoveryFromUrl = new URLSearchParams(window.location.hash.slice(1)).get('type') === 'recovery'
 const auth = projectUrl && publishableKey ? createClient(projectUrl, publishableKey).auth : null
 const reportName = import.meta.env.VITE_TRAFFIC_REPORT_FUNCTION || (import.meta.env.MODE === 'p0-preview' ? 'traffic-report-v2-preview' : 'traffic-report')
 const workspaceName = import.meta.env.VITE_TRAFFIC_WORKSPACE_FUNCTION || (import.meta.env.MODE === 'p0-preview' ? 'traffic-workspace-v2-preview' : 'traffic-workspace')
@@ -20,7 +21,7 @@ export function subscribeSession(callback) {
     callback(null)
     return () => {}
   }
-  const { data: { subscription } } = auth.onAuthStateChange((_event, session) => callback(session))
+  const { data: { subscription } } = auth.onAuthStateChange((event, session) => callback(session, event))
   return () => subscription.unsubscribe()
 }
 
@@ -38,6 +39,16 @@ export async function sendAccessLink(email) {
     email,
     options: { shouldCreateUser: false, emailRedirectTo: window.location.origin },
   })
+  if (error) throw error
+}
+
+export async function requestPasswordSetup(email) {
+  const { error } = await requireAuth().resetPasswordForEmail(email, { redirectTo: window.location.origin })
+  if (error) throw error
+}
+
+export async function saveNewPassword(password) {
+  const { error } = await requireAuth().updateUser({ password })
   if (error) throw error
 }
 
