@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import RecoveryPage from './pages/RecoveryPage.jsx'
 import Login from './components/Login.jsx'
 import Shell from './components/Shell.jsx'
 import ApprovalsPage from './pages/ApprovalsPage.jsx'
@@ -19,7 +20,7 @@ import ChangeHistory from './pages/ChangeHistory.jsx'
 import CommerceIntelligence from './pages/CommerceIntelligence.jsx'
 import { EconomicsStudio, ExperimentCenter } from './pages/ProfessionalWork.jsx'
 
-const validTabs = new Set(['commerce','history','cockpit','funnel','compare','economics','experiments','actions','strategy','manager','executive','approvals','analysis','creatives','audiences','placements','campaigns','sets','ads','waste','integrations'])
+const validTabs = new Set(['recovery','commerce','history','cockpit','funnel','compare','economics','experiments','actions','strategy','manager','executive','approvals','analysis','creatives','audiences','placements','campaigns','sets','ads','waste','integrations'])
 const hashTab = () => {
   const key = String(window.location.hash || '').replace(/^#\/?/, '')
   return validTabs.has(key) ? key : 'cockpit'
@@ -155,6 +156,7 @@ export default function App() {
   }
 
   const page = {
+    recovery: <RecoveryPage session={session}/>,
     commerce: <CommerceIntelligence data={data} workspace={workspace} onNavigate={navigate}/>,
     history: <ChangeHistory data={data} workspace={workspace} onNavigate={navigate}/>,
     cockpit: <Cockpit data={data} workspace={workspace} onNavigate={navigate}/>,
@@ -180,7 +182,7 @@ export default function App() {
   return <Shell tab={tab} onTab={navigate} data={data} onLogout={() => expireSession('')}>
     {periodControl}
     {workspaceError && <div className="refresh-error" role="status">Metas, custos e testes: {workspaceError}. Os dados de mídia permanecem disponíveis.</div>}
-    {loading && !data ? <div className="app-loading"><div className="loading-mark">S</div><p>Carregando inteligência da operação…</p></div> : error && !data ? <div className="load-error"><h2>Não foi possível carregar o painel</h2><p>{error}</p><button className="btn primary" onClick={refresh}>Tentar novamente</button></div> : page}
+    {tab === 'recovery' ? page : loading && !data ? <div className="app-loading"><div className="loading-mark">S</div><p>Carregando inteligência da operação…</p></div> : error && !data ? <div className="load-error"><h2>Não foi possível carregar o painel</h2><p>{error}</p><button className="btn primary" onClick={refresh}>Tentar novamente</button></div> : page}
     {error && data && <div className="refresh-error">{error}</div>}
     {loading && data && <div className="refresh-indicator">Atualizando dados…</div>}
   </Shell>
