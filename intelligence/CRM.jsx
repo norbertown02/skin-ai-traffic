@@ -16,10 +16,11 @@ function KPI({label,value,sub,onClick}){return <button type="button" className="
 function Section({title,sub,children,extra}){return <section className="crm-panel"><div className="crm-panel-head"><div><h2>{title}</h2>{sub&&<p>{sub}</p>}</div>{extra}</div>{children}</section>}
 function matches(c,s){return s==='Todos inscritos'||s==='Todos'?true:s==='VIP'?c.vip:s==='Uma compra'?c.orders===1:c.segment===s}
 function fill(v,c){return String(v||'').replaceAll('{{primeiro_nome}}',c?.name?.split(' ')[0]||'cliente').replaceAll('{{ultimo_produto}}',c?.next?.title||'seu produto Skin Beauty')}
-export default function CRM({session,recovery}){
-const [data,setData]=useState(null),[settings,setSettings]=useState(null),[tab,setTab]=useState('overview'),[filter,setFilter]=useState('Todos'),[search,setSearch]=useState(''),[onlyConsent,setOnlyConsent]=useState(false),[selected,setSelected]=useState(null),[page,setPage]=useState(0),[error,setError]=useState(''),[loading,setLoading]=useState(false),[saving,setSaving]=useState(false),[dirty,setDirty]=useState(false),[draft,setDraft]=useState(baseDraft),[note,setNote]=useState(''),[sku,setSku]=useState(''),[cycle,setCycle]=useState(60)
+export default function CRM({session,recovery,initialTab='overview'}){
+const [data,setData]=useState(null),[settings,setSettings]=useState(null),[tab,setTab]=useState(initialTab),[filter,setFilter]=useState('Todos'),[search,setSearch]=useState(''),[onlyConsent,setOnlyConsent]=useState(false),[selected,setSelected]=useState(null),[page,setPage]=useState(0),[error,setError]=useState(''),[loading,setLoading]=useState(false),[saving,setSaving]=useState(false),[dirty,setDirty]=useState(false),[draft,setDraft]=useState(baseDraft),[note,setNote]=useState(''),[sku,setSku]=useState(''),[cycle,setCycle]=useState(60)
 async function load(){setLoading(true);setError('');try{const d=await request(session);setData(d);setSettings(d.settings);setDirty(false)}catch(e){setError(e.message)}finally{setLoading(false)}}
 useEffect(()=>{load()},[session?.user?.id])
+useEffect(()=>{setTab(initialTab)},[initialTab])
 function update(k,v){setSettings(s=>({...s,[k]:v}));setDirty(true)}
 async function save(){setSaving(true);setError('');try{const d=await request(session,settings);setSettings(d.settings);setDirty(false);if(tab==='cycles')await load()}catch(e){setError(e.message)}finally{setSaving(false)}}
 const customers=data?.customers||[], counts=Object.fromEntries(SEG.map(s=>[s,customers.filter(c=>c.segment===s).length])),buyers=customers.filter(c=>c.orders>0),rec=buyers.filter(c=>c.orders>1),consent=customers.filter(c=>c.consent==='SUBSCRIBED'),vip=customers.filter(c=>c.vip),single=buyers.filter(c=>c.orders===1),customer=customers.find(c=>c.key===selected)
