@@ -20,9 +20,9 @@ async function contacts(){
  const t=await r.json().catch(()=>null);if(!r.ok||!t?.access_token)throw Error('autenticacao_shopify')
  const all:any[]=[];let after=null
  for(let i=0;i<40;i++){
- const res=await fetch('https://'+SHOP+'/admin/api/2026-10/graphql.json',{method:'POST',headers:{'Content-Type':'application/json','X-Shopify-Access-Token':t.access_token},body:JSON.stringify({query:'query CRM($after:String){customers(first:100,after:$after,sortKey:ID){pageInfo{hasNextPage endCursor} nodes{id firstName lastName numberOfOrders defaultEmailAddress{marketingState}}}}',variables:{after}}),signal:AbortSignal.timeout(10000)})
+ const res=await fetch('https://'+SHOP+'/admin/api/2026-10/graphql.json',{method:'POST',headers:{'Content-Type':'application/json','X-Shopify-Access-Token':t.access_token},body:JSON.stringify({query:'query CRM($after:String){customers(first:100,after:$after,sortKey:ID){pageInfo{hasNextPage endCursor} nodes{id firstName lastName numberOfOrders defaultEmailAddress{marketingState} defaultPhoneNumber{whatsAppMarketingConsent{state}}}}}',variables:{after}}),signal:AbortSignal.timeout(10000)})
  const j=await res.json().catch(()=>null),page=j?.data?.customers;if(!res.ok||j?.errors?.length||!Array.isArray(page?.nodes))throw Error('shopify_clientes_permissoes')
- all.push(...await Promise.all(page.nodes.map(async(c:any)=>({key:await hash(c.id),name:[c.firstName,c.lastName].filter(Boolean).join(' ')||'Contato sem nome',orders:num(c.numberOfOrders),consent:c.defaultEmailAddress?.marketingState||'UNKNOWN'}))))
+ all.push(...await Promise.all(page.nodes.map(async(c:any)=>({key:await hash(c.id),name:[c.firstName,c.lastName].filter(Boolean).join(' ')||'Contato sem nome',orders:num(c.numberOfOrders),consent:c.defaultEmailAddress?.marketingState||'UNKNOWN',whatsappConsent:c.defaultPhoneNumber?.whatsAppMarketingConsent?.state||'UNKNOWN'}))))
  if(!page.pageInfo.hasNextPage)return all
  after=page.pageInfo.endCursor;if(!after)throw Error('shopify_paginacao')
  }throw Error('shopify_limite_contatos')
@@ -63,7 +63,7 @@ Deno.serve(async req=>{
  let segment='Histórico insuficiente'
  if(n===0&&contact?.orders===0)segment='Prospecto'
  else if(age!==null){if(age>=settings.inactiveDays)segment='Inativo';else if(delta!==null&&delta< -15)segment='Em risco';else if(delta!==null&&delta<=10)segment='Recompra próxima';else if(n===1&&age<=30)segment='Novo cliente';else segment='Ativo'}
- return {key,name:contact?.name||'Cliente '+key.slice(0,8).toUpperCase(),consent:contact?.consent||'UNKNOWN',shopifyOrders:contact?.orders??null,segment,vip:n>=settings.vipOrders||total>=settings.vipValue,orders:n,total,age,last:last?.date||null,first:first?.date||null,next,products:due,history:hist.slice().reverse(),source:first?.source||null}
+ return {key,name:contact?.name||'Cliente '+key.slice(0,8).toUpperCase(),consent:contact?.consent||'UNKNOWN',whatsappConsent:contact?.whatsappConsent||'UNKNOWN',shopifyOrders:contact?.orders??null,segment,vip:n>=settings.vipOrders||total>=settings.vipValue,orders:n,total,age,last:last?.date||null,first:first?.date||null,next,products:due,history:hist.slice().reverse(),source:first?.source||null}
  }).sort((a,b)=>(b.total-a.total))
  return reply({asOf:today,contactsComplete:!contactError,contactError,customers:clients,products:[...productMap.entries()].map(([sku,title])=>({sku,title})),settings,historyFrom:orders[0]?localDay(orders[0].processed_at):null,historyThrough:orders.at(-1)?localDay(orders.at(-1).processed_at):null,sendingEnabled:false})
  }catch{return reply({error:'Não foi possível carregar ou salvar o CRM. Tente novamente.'},503)}
