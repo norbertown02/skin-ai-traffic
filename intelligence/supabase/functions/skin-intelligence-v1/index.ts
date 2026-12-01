@@ -32,6 +32,49 @@ async function shopFunnel(start:string,end:string,prevStart:string,prevEnd:strin
  return {current:now.value[0]||null,previous:prev.status==='fulfilled'?prev.value[0]||null:null,devices:devices.status==='fulfilled'?devices.value:null,sources:sources.status==='fulfilled'?sources.value:null,period:{start,end,prevStart,prevEnd},asOf:new Date().toISOString()}
 }
 
+
+const stageNames=['Topo','Meio','Fundo','Misto','Não classificado']
+const norm=(s:any)=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+function audienceStage(name:any){const n=norm(name);if(/lookalike|semelhant|\blal\b/.test(n))return 'Topo';if(/comprador|clientes|purchase|compras|add.to.cart|add cart|checkout|carrinho|atc\b/.test(n))return 'Fundo';if(/remarketing|rematketing|rmkt|visitant|site|seguidor|engaj|video.?view|interag|engagement/.test(n))return 'Meio';return 'Não classificado'}
+function classifySet(a:any){const t=a?.targeting;const names=(Array.isArray(t?.custom_audiences)?t.custom_audiences:[]).map((v:any)=>audienceStage(v.name));const unique=[...new Set(names)];if(unique.length>1)return 'Misto';if(unique.length===1)return unique[0];const label=norm(a?.name);if(/semelhant|lookalike|\blal\b|frio|aberto|interesse/.test(label))return 'Topo';if(!t)return 'Não classificado';if(/remarketing|rmkt|base/.test(label))return 'Não classificado';if(!names.length)return 'Topo';return 'Não classificado'}
+const shift=(x:string,n:number)=>new Date(Date.parse(x)+86400000*n).toISOString().slice(0,10)
+function reachBounds(rows:any[]){const values=rows.map(r=>r.reach==null?null:Number(r.reach));if(!values.length||values.some(v=>v===null||!Number.isFinite(v)))return null;return {lower:Math.max(0,...values as number[]),upper:values.reduce((a:number,v:any)=>a+v,0)}}
+async function metaAudienceSizes(ids:string[]){const token=Deno.env.get('META_ACCESS_TOKEN')?.trim(),version=Deno.env.get('META_API_VERSION')?.trim(),acct=Deno.env.get('META_AD_ACCOUNT_ID')?.trim().replace(/^act_/,'');if(!token||!version||!/^v\d+\.\d+$/.test(version)||acct!==ACCOUNT)throw Error('Meta não configurada')
+ const secret=Deno.env.get('META_APP_SECRET')?.trim();let proof='';if(secret){const enc=new TextEncoder(),key=await crypto.subtle.importKey('raw',enc.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);proof=[...new Uint8Array(await crypto.subtle.sign('HMAC',key,enc.encode(token)))].map(v=>v.toString(16).padStart(2,'0')).join('')}
+ const result:any[]=[];for(let i=0;i<ids.length;i+=15){const u=new URL('https://graph.facebook.com/'+version+'/');u.searchParams.set('ids',ids.slice(i,i+15).join(','));u.searchParams.set('fields','id,name,subtype,approximate_count_lower_bound,approximate_count_upper_bound');if(proof)u.searchParams.set('appsecret_proof',proof);const r=await fetch(u,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(12000),redirect:'error'});const j=await r.json().catch(()=>null);if(!r.ok||j?.error||!j)throw Error('Meta não disponibilizou estimativas de público');for(const id of ids.slice(i,i+15)){const a=j[id];if(!a||a.error)continue;const lower=a.approximate_count_lower_bound,upper=a.approximate_count_upper_bound;result.push({id,name:a.name,subtype:a.subtype,lower:lower!=null&&Number(lower)>=0?Number(lower):null,upper:upper!=null&&Number(upper)>=0?Number(upper):null})}}
+ return result
+}
+async function audienceFunnel(start:string,end:string){
+ const account={account_id:'eq.'+ACCOUNT};const [sets,ads,daily]=await Promise.all([
+ read('ad_sets',{...account,select:'id,name,audience_type,targeting,effective_status',order:'id.asc'}),
+ read('ads',{...account,select:'id,ad_set_id',order:'id.asc'}),
+ read('ad_metrics_daily',{...account,select:'date,ad_id,reach,'+metrics.join(','),and:'(date.gte.'+start+',date.lte.'+end+')',order:'date.asc,ad_id.asc'})
+ ])
+ const adSet=new Map(ads.map(a=>[a.id,a.ad_set_id])),classified=sets.map(a=>({id:a.id,name:a.name,status:a.effective_status,stage:classifySet(a),expanded:a.targeting?.targeting_automation?.advantage_audience===1,custom:(Array.isArray(a.targeting?.custom_audiences)?a.targeting.custom_audiences:[]).filter((x:any)=>/^\d+$/.test(x.id)).map((x:any)=>({id:x.id,name:x.name,stage:audienceStage(x.name)}))})),sm=new Map(classified.map(a=>[a.id,a]))
+ const groups=stageNames.map(stage=>{const rows=daily.filter(r=>(sm.get(adSet.get(r.ad_id))?.stage||'Não classificado')===stage);return {stage,sets:classified.filter(a=>a.stage===stage).length,active:classified.filter(a=>a.stage===stage&&a.status==='ACTIVE').length,reach:reachBounds(rows),metrics:aggregate(rows,()=>stage)[0]||null}})
+ const activeAudiences=new Map<string,any>();for(const a of classified.filter(a=>a.status==='ACTIVE'))for(const x of a.custom)activeAudiences.set(x.id,x)
+ let sizes:any[]=[],sizeError=null;try{if(activeAudiences.size)sizes=await metaAudienceSizes([...activeAudiences.keys()])}catch(e){sizeError=e instanceof Error?e.message:'Estimativas indisponíveis'}
+ const sizeMap=new Map(sizes.map(a=>[a.id,a]));return {period:{start,end},groups,sets:classified,audiences:[...activeAudiences.values()].map(a=>({...a,...(sizeMap.get(a.id)||{}),stage:a.stage})),sizeError,asOf:new Date().toISOString()}
+}
+async function creativeHealth(end:string,window:number){
+ const today=new Date(Date.now()-3*3600000).toISOString().slice(0,10),last=end<today?end:shift(today,-1),start=shift(last,1-window),prevEnd=shift(start,-1),prevStart=shift(start,-window),account={account_id:'eq.'+ACCOUNT}
+ const [daily,ads,creatives,sets,campaigns]=await Promise.all([
+ read('ad_metrics_daily',{...account,select:fields+',reach',and:'(date.gte.'+prevStart+',date.lte.'+last+')',order:'date.asc,ad_id.asc'}),
+ read('ads',{...account,select:'id,name,campaign_id,ad_set_id,creative_id,effective_status',order:'id.asc'}),
+ read('creatives',{...account,select:'id,name,headline,primary_text,thumbnail_url,image_url,video_id',order:'id.asc'}),
+ read('ad_sets',{...account,select:'id,name,optimization_goal,targeting',order:'id.asc'}),
+ read('campaigns',{...account,select:'id,name,objective',order:'id.asc'})
+ ])
+ const adMap=new Map(ads.map(a=>[a.id,a])),crMap=new Map(creatives.map(a=>[a.id,a])),setMap=new Map(sets.map(a=>[a.id,a])),campaignMap=new Map(campaigns.map(a=>[a.id,a]))
+ const ratio=(a:number,b:number)=>b>0?a/b:null
+ const summarize=(rows:any[])=>{if(!rows.length)return null;const x=aggregate(rows,()=> 'total')[0];const reach=rows.every(r=>r.reach!=null)?rows.reduce((n,r)=>n+number(r.reach),0):0;return {...x,days:new Set(rows.map(r=>r.date)).size,ctr:ratio(x.link_clicks,x.impressions),cpc:ratio(x.spend,x.link_clicks),cpm:ratio(x.spend*1000,x.impressions),roas:ratio(x.revenue,x.spend),cpa:ratio(x.spend,x.purchases),dailyFrequency:ratio(x.impressions,reach),lpRate:ratio(x.landing_page_views,x.link_clicks),videoHold:ratio(x.video_25,x.video_plays)}}
+ const by=new Map<string,any[]>();for(const r of daily){const a=by.get(r.ad_id)||[];a.push(r);by.set(r.ad_id,a)}
+ const rows=[...by.entries()].map(([id,days])=>{const ad=adMap.get(id),creative=crMap.get(ad?.creative_id),set=setMap.get(ad?.ad_set_id),campaign=campaignMap.get(ad?.campaign_id),a=summarize(days.filter(r=>r.date>=start)),b=summarize(days.filter(r=>r.date<start));const change=(x:any,y:any)=>x!=null&&y>0?(x-y)/y:null;const delta={ctr:change(a?.ctr,b?.ctr),cpc:change(a?.cpc,b?.cpc),cpm:change(a?.cpm,b?.cpm),frequency:change(a?.dailyFrequency,b?.dailyFrequency),roas:change(a?.roas,b?.roas)};const adequate=!!(a&&b&&a.days>=3&&b.days>=3&&a.impressions>=1000&&b.impressions>=1000&&a.link_clicks>=20&&b.link_clicks>=20);let state='Dados insuficientes',reason='Exige 3 dias com registro, 1.000 impressões e 20 cliques em cada janela.';if(!a){state='Sem veiculação recente';reason='Não há registro recente.'}else if(adequate){if(delta.ctr!==null&&delta.ctr<=-.2&&delta.cpc!==null&&delta.cpc>=.2){state=delta.frequency!==null&&delta.frequency>=.15?'Possível fadiga':'Perda de eficiência';reason='CTR caiu pelo menos 20% e CPC subiu pelo menos 20%; '+(state==='Possível fadiga'?'frequência diária ponderada também aumentou.':'investigue CPM, público, oferta e criativo.')}else if(delta.ctr!==null&&delta.ctr>=.2){state='Melhora de CTR';reason='CTR cresceu pelo menos 20%; valide conversões e rentabilidade.'}else{state='Monitorar';reason='Sem sinais simultâneos suficientes para apontar fadiga.'}}
+ return {id,name:ad?.name||id,status:ad?.effective_status,creativeId:ad?.creative_id,thumbnail:creative?.thumbnail_url||creative?.image_url||null,headline:creative?.headline||null,campaign:campaign?.name,set:set?.name,stage:classifySet(set),current:a,previous:b,delta,state,reason,adequate,series:days.map(r=>({date:r.date,ctr:ratio(r.link_clicks,r.impressions),cpc:ratio(r.spend,r.link_clicks),spend:number(r.spend),frequency:ratio(r.impressions,number(r.reach))}))}
+ }).sort((a,b)=>(b.current?.spend||0)-(a.current?.spend||0))
+ return {period:{start,end:last,prevStart,prevEnd},rows,thresholds:{days:3,impressions:1000,clicks:20,ctrDrop:.2,cpcIncrease:.2,frequencyIncrease:.15}}
+}
+
 Deno.serve(async req=>{
  const origin=req.headers.get('origin')||''
  const headers=new Headers({'Cache-Control':'private, no-store','Vary':'Origin','Access-Control-Allow-Methods':'GET, POST, OPTIONS','Access-Control-Allow-Headers':'authorization,apikey,content-type,x-client-info'})
@@ -65,10 +108,12 @@ Deno.serve(async req=>{
  const r=await fetch(BASE+'/functions/v1/checkout-recovery-preview?'+query,{headers:{apikey:PUB||'',Authorization:authorization},signal:AbortSignal.timeout(50000)})
  return reply(await r.json(),r.status)
  }
- if(!['report','shopify-funnel'].includes(action))return reply({error:'Operação inválida'},400)
+ if(!['report','shopify-funnel','audience-funnel','creative-health'].includes(action))return reply({error:'Operação inválida'},400)
  const span=Math.round((Date.parse(end)-Date.parse(start))/86400000)+1
  const prevStart=new Date(Date.parse(start)-span*86400000).toISOString().slice(0,10),prevEnd=new Date(Date.parse(start)-86400000).toISOString().slice(0,10)
  if(action==='shopify-funnel'){try{return reply(await shopFunnel(start,end,prevStart,prevEnd))}catch(e){return reply({error:e instanceof Error?e.message:'shopify_analytics_indisponivel'},503)}}
+ if(action==='audience-funnel')return reply(await audienceFunnel(start,end))
+ if(action==='creative-health')return reply(await creativeHealth(end,q.get('window')==='14'?14:7))
  const range=(a:string,b:string)=>'(date.gte.'+a+',date.lte.'+b+')'
  const account={account_id:'eq.'+ACCOUNT}
  const from=new Date(prevStart+'T00:00:00-03:00').toISOString(),to=new Date(Date.parse(end+'T00:00:00-03:00')+86400000).toISOString()
