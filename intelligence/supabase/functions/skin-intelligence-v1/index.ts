@@ -12,6 +12,26 @@ function groupOrders(rows:any[],key:(r:any)=>string){const map=new Map<string,an
 async function read(table:string,params:Record<string,string>,max=40000){const out:any[]=[];for(let offset=0;offset<max;offset+=1000){const u=new URL(BASE+'/rest/v1/'+table);for(const [k,v] of Object.entries(params))u.searchParams.append(k,v);const h=new Headers({apikey:SERVICE||'','Range-Unit':'items',Range:offset+'-'+(offset+999)});if(SERVICE&&!SERVICE.startsWith('sb_secret_'))h.set('Authorization','Bearer '+SERVICE);const r=await fetch(u,{headers:h,signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('Falha de leitura: '+table+' ('+r.status+')');const page=await r.json();if(!Array.isArray(page))throw Error('Resposta inválida: '+table);out.push(...page);if(page.length<1000)return out}throw Error('Volume superior ao limite de consulta: '+table)}
 const fields='date,ad_id,'+metrics.join(',')
 function cleanPlan(p:any){if(!p||typeof p!=='object'||Array.isArray(p))throw Error('Planejamento inválido');const text=(s:any,n=200)=>String(s??'').slice(0,n);const positive=(x:any)=>Math.min(100000000,Math.max(0,number(x)));const tasks=(Array.isArray(p.tasks)?p.tasks:[]).slice(0,250).map((t:any)=>({id:text(t.id,80),title:text(t.title),kind:text(t.kind,40),status:['Planejado','Em andamento','Concluído'].includes(t.status)?t.status:'Planejado',deadline:day(t.deadline)?t.deadline:'',notes:text(t.notes,1500)}));const costs=(Array.isArray(p.costs)?p.costs:[]).slice(0,250).map((c:any)=>({sku:text(c.sku,80),product:text(c.product),price:positive(c.price),cost:positive(c.cost),packaging:positive(c.packaging),freight:positive(c.freight),tax:Math.min(100,positive(c.tax)),fees:Math.min(100,positive(c.fees)),refund:Math.min(100,positive(c.refund))}));return {tasks,costs,goals:{revenue:positive(p.goals?.revenue),orders:positive(p.goals?.orders),budget:positive(p.goals?.budget)}}}
+
+async function shopFunnel(start:string,end:string,prevStart:string,prevEnd:string){
+ const client_id=Deno.env.get('SHOPIFY_CLIENT_ID')?.trim(),client_secret=Deno.env.get('SHOPIFY_CLIENT_SECRET')?.trim()
+ if(!client_id||!client_secret)throw Error('shopify_credenciais')
+ const r=await fetch('https://'+SHOP+'/admin/oauth/access_token',{method:'POST',redirect:'error',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id,client_secret,grant_type:'client_credentials'}),signal:AbortSignal.timeout(12000)})
+ const t=await r.json().catch(()=>null);if(!r.ok||!t?.access_token)throw Error('shopify_autenticacao')
+ const cols=['sessions','sessions_with_cart_additions','sessions_that_reached_checkout','sessions_that_completed_checkout']
+ async function query(a:string,b:string,group=''){
+ const sql='FROM sessions SHOW '+cols.join(', ')+(group?' GROUP BY '+group:'')+' SINCE '+a+' UNTIL '+b+(group?' ORDER BY sessions DESC LIMIT 20':'')
+ const res=await fetch('https://'+SHOP+'/admin/api/2026-10/graphql.json',{method:'POST',headers:{'Content-Type':'application/json','X-Shopify-Access-Token':t.access_token},body:JSON.stringify({query:'query Analytics($q:String!){shopifyqlQuery(query:$q){parseErrors tableData{rows}}}',variables:{q:sql}}),signal:AbortSignal.timeout(20000)})
+ const j=await res.json().catch(()=>null),q=j?.data?.shopifyqlQuery
+ if(!res.ok||j?.errors?.length)throw Error('shopify_analytics_permissoes')
+ if(q?.parseErrors?.length||!Array.isArray(q?.tableData?.rows))throw Error('shopify_analytics_consulta')
+ return q.tableData.rows.map((row:any)=>({key:group?String(row[group]||'Sem classificação'):'total',...Object.fromEntries(cols.map(k=>[k,row[k]!=null&&Number.isFinite(Number(row[k]))?Number(row[k]):null]))}))
+ }
+ const [now,prev,devices,sources]=await Promise.allSettled([query(start,end),query(prevStart,prevEnd),query(start,end,'session_device_type'),query(start,end,'referrer_source')])
+ if(now.status!=='fulfilled')throw now.reason
+ return {current:now.value[0]||null,previous:prev.status==='fulfilled'?prev.value[0]||null:null,devices:devices.status==='fulfilled'?devices.value:null,sources:sources.status==='fulfilled'?sources.value:null,period:{start,end,prevStart,prevEnd},asOf:new Date().toISOString()}
+}
+
 Deno.serve(async req=>{
  const origin=req.headers.get('origin')||''
  const headers=new Headers({'Cache-Control':'private, no-store','Vary':'Origin','Access-Control-Allow-Methods':'GET, POST, OPTIONS','Access-Control-Allow-Headers':'authorization,apikey,content-type,x-client-info'})
@@ -45,9 +65,10 @@ Deno.serve(async req=>{
  const r=await fetch(BASE+'/functions/v1/checkout-recovery-preview?'+query,{headers:{apikey:PUB||'',Authorization:authorization},signal:AbortSignal.timeout(50000)})
  return reply(await r.json(),r.status)
  }
- if(action!=='report')return reply({error:'Operação inválida'},400)
+ if(!['report','shopify-funnel'].includes(action))return reply({error:'Operação inválida'},400)
  const span=Math.round((Date.parse(end)-Date.parse(start))/86400000)+1
  const prevStart=new Date(Date.parse(start)-span*86400000).toISOString().slice(0,10),prevEnd=new Date(Date.parse(start)-86400000).toISOString().slice(0,10)
+ if(action==='shopify-funnel'){try{return reply(await shopFunnel(start,end,prevStart,prevEnd))}catch(e){return reply({error:e instanceof Error?e.message:'shopify_analytics_indisponivel'},503)}}
  const range=(a:string,b:string)=>'(date.gte.'+a+',date.lte.'+b+')'
  const account={account_id:'eq.'+ACCOUNT}
  const from=new Date(prevStart+'T00:00:00-03:00').toISOString(),to=new Date(Date.parse(end+'T00:00:00-03:00')+86400000).toISOString()
@@ -76,7 +97,10 @@ Deno.serve(async req=>{
  for(const i of items){if(!ids.has(i.order_id))continue;const k=i.sku||i.title||'Sem SKU';const a=products.get(k)||{key:k,name:i.title,quantity:0,revenue:0};a.quantity+=number(i.current_quantity??i.quantity);a.revenue+=number(i.total_amount);products.set(k,a)}
  const by=(type:string,map:Map<string,any>)=>aggregate(current,r=>String(adMap.get(r.ad_id)?.[type]||'Desconhecido')).map(r=>({...r,...(map.get(r.key)||{})})).sort((a,b)=>b.spend-a.spend)
  const groups=aggregate(audience,r=>[r.breakdown,r.age||'',r.gender||'',r.region||''].join(' · '))
- const trends=aggregate(current,r=>r.date).map(r=>({...r,shopify:curOrders.filter(o=>o.localDay===r.key).reduce((s,o)=>s+number(o.total_amount),0)}))
- return reply({period:{start,end,prevStart,prevEnd},meta:aggregate(current,()=> 'total')[0]||null,previousMeta:aggregate(previous,()=> 'total')[0]||null,shopify:totals(curOrders),previousShopify:totals(oldOrders),daily:trends,campaigns:by('campaign_id',cMap),sets:by('ad_set_id',sMap),ads:aggregate(current,r=>r.ad_id).map(r=>({...r,...(adMap.get(r.key)||{})})).sort((a,b)=>b.spend-a.spend),creatives:by('creative_id',crMap),placements:aggregate(delivery,r=>r.publisher_platform+' · '+r.platform_position),audience:groups,products:[...products.values()].sort((a,b)=>b.revenue-a.revenue),origins:groupOrders(curOrders,o=>o.utm_campaign||'Sem UTM de campanha'),channels:groupOrders(curOrders,o=>o.utm_source||o.source_name||'Sem origem'),monthly,sync:sync[0]||null,metaLastDate:current.at(-1)?.date||null,workspace:cleanPlan(planRows[0]?.plan||{}),quality:{allOrders:orders.length,excludedOrders:orders.length-rows.length,completeItems:curOrders.filter(o=>o.line_items_complete).length}})
+ const trend=(m:any[],o:any[])=>{const mm=new Map(aggregate(m,r=>r.date).map(x=>[x.key,x])),oo=new Map(groupOrders(o,r=>r.localDay).map(x=>[x.key,x]));return [...new Set([...mm.keys(),...oo.keys()])].sort().map(k=>({key:k,...(mm.get(k)||{}),metaAvailable:mm.has(k),shopify:oo.get(k)?.revenue||0,shopifyOrders:oo.get(k)?.orders||0}))}
+ const trends=trend(current,curOrders),previousDaily=trend(previous,oldOrders)
+ const previousBy=(type:string)=>aggregate(previous,r=>String(type==='ad_id'?r.ad_id:adMap.get(r.ad_id)?.[type]||'Desconhecido'))
+ const campaignDaily=aggregate(current,r=>r.date+'|'+(adMap.get(r.ad_id)?.campaign_id||'Desconhecido')).map(r=>({...r,date:r.key.split('|')[0],campaignId:r.key.split('|')[1]}))
+ return reply({period:{start,end,prevStart,prevEnd},meta:aggregate(current,()=> 'total')[0]||null,previousMeta:aggregate(previous,()=> 'total')[0]||null,shopify:totals(curOrders),previousShopify:totals(oldOrders),daily:trends,previousDaily,campaignDaily,previousBreakdowns:{campaigns:previousBy('campaign_id'),sets:previousBy('ad_set_id'),ads:previousBy('ad_id')},campaigns:by('campaign_id',cMap),sets:by('ad_set_id',sMap),ads:aggregate(current,r=>r.ad_id).map(r=>({...r,...(adMap.get(r.key)||{})})).sort((a,b)=>b.spend-a.spend),creatives:by('creative_id',crMap),placements:aggregate(delivery,r=>r.publisher_platform+' · '+r.platform_position),audience:groups,products:[...products.values()].sort((a,b)=>b.revenue-a.revenue),origins:groupOrders(curOrders,o=>o.utm_campaign||'Sem UTM de campanha'),channels:groupOrders(curOrders,o=>o.utm_source||o.source_name||'Sem origem'),monthly,sync:sync[0]||null,metaLastDate:current.at(-1)?.date||null,workspace:cleanPlan(planRows[0]?.plan||{}),quality:{allOrders:orders.length,excludedOrders:orders.length-rows.length,completeItems:curOrders.filter(o=>o.line_items_complete).length}})
  }catch(e){return reply({error:e instanceof Error&&/^(Falha de leitura|Volume superior|Resposta inválida|Não foi possível salvar)/.test(e.message)?e.message:'Não foi possível concluir a consulta. Tente novamente.'},503)}
 })
