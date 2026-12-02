@@ -81,3 +81,15 @@ export async function workspaceRequest(action, payload, signal) {
   if(!response.ok) throw new Error(data?.error||'Não foi possível carregar o espaço de trabalho.')
   return data
 }
+
+export async function creativeBackgroundRequest(payload) {
+  const { data: { session } } = await requireAuth().getSession()
+  if (!session?.access_token) throw new Error('Sessão expirada.')
+  const res=await fetch(projectUrl+'/functions/v1/creative-studio-background',{
+    method:'POST',headers:{apikey:publishableKey,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},
+    body:JSON.stringify(payload)
+  })
+  const data=await res.json().catch(()=>null)
+  if(!res.ok||!data?.image) throw new Error(data?.error||'Geração por IA ainda não habilitada no servidor.')
+  return data
+}

@@ -6,6 +6,7 @@ import ApprovalsPage from './pages/ApprovalsPage.jsx'
 import ExecutiveClean from './pages/ExecutiveClean.jsx'
 import ActionCenter from './pages/ActionCenter.jsx'
 import CreativesClean from './pages/CreativesClean.jsx'
+import CreativeStudio from './pages/CreativeStudio.jsx'
 import IntegrationsClean from './pages/IntegrationsClean.jsx'
 import StrategyPage from './pages/StrategyPage.jsx'
 import ManagerDeep from './pages/ManagerDeep.jsx'
@@ -20,7 +21,7 @@ import ChangeHistory from './pages/ChangeHistory.jsx'
 import CommerceIntelligence from './pages/CommerceIntelligence.jsx'
 import { EconomicsStudio, ExperimentCenter } from './pages/ProfessionalWork.jsx'
 
-const validTabs = new Set(['recovery','commerce','history','cockpit','funnel','compare','economics','experiments','actions','strategy','manager','executive','approvals','analysis','creatives','audiences','placements','campaigns','sets','ads','waste','integrations'])
+const validTabs = new Set(['creative-studio','recovery','commerce','history','cockpit','funnel','compare','economics','experiments','actions','strategy','manager','executive','approvals','analysis','creatives','audiences','placements','campaigns','sets','ads','waste','integrations'])
 const hashTab = () => {
   const key = String(window.location.hash || '').replace(/^#\/?/, '')
   return validTabs.has(key) ? key : 'cockpit'
@@ -174,6 +175,7 @@ export default function App() {
     manager: <ManagerDeep data={data} workspace={workspace} onRefresh={refresh} />,
     approvals: <ExperimentCenter data={data} workspace={workspace} onWorkspaceAction={onWorkspaceAction} onNavigate={navigate}/>,
     analysis: <AnalysisDeep data={data} />,
+    'creative-studio': <CreativeStudio data={data} workspace={workspace} onWorkspaceAction={onWorkspaceAction}/>,
     creatives: <CreativesClean data={data} workspace={workspace} onWorkspaceAction={onWorkspaceAction} />,
     audiences: <AudienceDeep data={data} onNavigate={navigate} />,
     placements: <PlacementDeep data={data} />,

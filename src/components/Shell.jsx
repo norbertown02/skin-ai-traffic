@@ -6,6 +6,7 @@ const primary = [
   ['cockpit','Visão geral','01'],
   ['campaigns','Campanhas','02'],
   ['creatives','Criativos','03'],
+  ['creative-studio','Estúdio Criativo','ST'],
   ['audiences','Públicos','04'],
   ['funnel','Funil e Loja','05'],
   ['commerce','Produtos e recorrência','CM'],
